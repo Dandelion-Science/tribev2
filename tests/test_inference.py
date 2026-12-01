@@ -176,6 +176,8 @@ def test_encode_tokens_keeps_the_token_axis(tiny_video_features):
     assert tokens.shape == (1, 2, 8192, 32)
     # The hidden states' dtype: no cast to float32.
     assert tokens.dtype == features.model.dtype
+    with torch.no_grad(), torch.autocast("cpu", dtype=torch.bfloat16):
+        assert features.encode(clips.detach(), tokens=True).dtype == torch.bfloat16
     torch.testing.assert_close(
         tokens.mean(2), features.encode(clips), rtol=1e-4, atol=1e-6
     )
