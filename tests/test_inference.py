@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import torch
+import torchvision.transforms.v2.functional as TF
 
 from tribev2.model import FmriEncoder
 from tribev2.pretrained import load_brain_mapper
@@ -155,3 +156,30 @@ def test_video_features_match_release():
     ref = torch.load(DATA / "golden_video_features.pt")
     assert out.shape == ref.shape == (2, 1408, 3)
     assert (out - ref).norm() / ref.norm() < 1e-4
+
+
+def test_normalize_is_the_last_step_of_preprocess(tiny_video_features):
+    features = tiny_video_features(fps=16.0)
+    # Frames already at the resize size and on the 8-bit grid: preprocess only crops.
+    video = torch.randint(0, 256, (1, 2, 3, 292, 292)).float() / 255
+    cropped = TF.center_crop(video, [256, 256])
+    torch.testing.assert_close(features.preprocess(video), features.normalize(cropped))
+    mean = torch.tensor([0.485, 0.456, 0.406])[:, None, None]
+    std = torch.tensor([0.229, 0.224, 0.225])[:, None, None]
+    assert torch.equal(features.normalize(cropped), (cropped - mean) / std)
+
+
+def test_encode_tokens_keeps_the_token_axis(tiny_video_features):
+    features = tiny_video_features(fps=16.0)
+    clips = features.normalize(torch.rand(1, 64, 3, 256, 256)).requires_grad_()
+    tokens = features.encode(clips, tokens=True)
+    assert tokens.shape == (1, 2, 8192, 32)
+    # The hidden states' dtype: no cast to float32.
+    assert tokens.dtype == features.model.dtype
+    with torch.no_grad(), torch.autocast("cpu", dtype=torch.bfloat16):
+        assert features.encode(clips.detach(), tokens=True).dtype == torch.bfloat16
+    torch.testing.assert_close(
+        tokens.mean(2), features.encode(clips), rtol=1e-4, atol=1e-6
+    )
+    tokens.sum().backward()
+    assert clips.grad.abs().sum() > 0

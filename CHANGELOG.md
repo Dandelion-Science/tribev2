@@ -6,6 +6,21 @@ non-commercial research. As the CC BY-NC 4.0 licence requires, every change to t
 original work is listed here. Dandelion changes live on `dandelion-v*` branches cut
 from upstream; `main` tracks upstream. Upstream base: `af58661`.
 
+## 0.1.0+dandelion.4 (2026-12-01, branch `dandelion-v4`)
+
+Exposes the model-input seam and the per-token features of `VideoFeatures`, for
+fine-tuning the V-JEPA 2 encoder against a frozen copy. The default outputs are
+unchanged: `preprocess` and `encode` run the same operations in the same order.
+
+### Added
+
+- `VideoFeatures.normalize(frames)`, the normalization step of `preprocess`:
+  float RGB frames in `[0, 1]` already at the model resolution (256 x 256) skip
+  the resize, rounding and crop, as `encode(normalize(clip))`.
+- `VideoFeatures.encode(clips, tokens=True)` keeps the token axis and returns
+  each layer group's per-token mean hidden state, `(B, 2, N, 1408)`, in the
+  model's compute dtype; its mean over tokens is the default `(B, 2, 1408)`.
+
 ## 0.1.0+dandelion.3 (2026-10-27, branch `dandelion-v3`)
 
 Builds the models without downloading their released weights, for callers that load

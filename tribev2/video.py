@@ -134,12 +134,25 @@ class VideoFeatures(nn.Module):
         )
         # The release resized uint8 frames: quantize, with a straight-through gradient.
         frames = frames + (frames.round().clamp(0, 255) - frames).detach()
-        frames = TF.center_crop(frames, [256, 256]) / 255
-        frames = (frames - self.mean) / self.std
+        frames = self.normalize(TF.center_crop(frames, [256, 256]) / 255)
         return frames.unflatten(0, (batch, n_frames))
 
-    def encode(self, clips: torch.Tensor) -> torch.Tensor:
-        """Map ``(B, 64, 3, 256, 256)`` clips to ``(B, 2, 1408)``."""
+    def normalize(self, frames: torch.Tensor) -> torch.Tensor:
+        """Normalize float RGB frames ``(..., 3, H, W)`` in ``[0, 1]``.
+
+        The last step of :meth:`preprocess`. Frames already at the model resolution
+        (256 x 256 for the release) can skip the resize, rounding and crop:
+        ``encode(normalize(clip))``.
+        """
+        return (frames - self.mean) / self.std
+
+    def encode(self, clips: torch.Tensor, *, tokens: bool = False) -> torch.Tensor:
+        """Map normalized ``(B, 64, 3, 256, 256)`` clips to ``(B, 2, 1408)``.
+
+        With ``tokens=True`` the token axis is kept: ``(B, 2, N, 1408)``, each layer
+        group's mean hidden state per token, in the model's compute dtype (bf16
+        under autocast). Its mean over tokens is the default output.
+        """
         output = self.model(
             pixel_values_videos=clips.to(self.model.dtype),
             output_hidden_states=True,
@@ -149,6 +162,12 @@ class VideoFeatures(nn.Module):
         # the final layer-normed output; in 5.x hidden_states[-1] is pre-norm.
         states = (*output.hidden_states[:-1], output.last_hidden_state)
         keep = torch.linspace(0, len(states) - 1, N_LAYERS).round().long().tolist()
+        if tokens:
+            groups = [
+                torch.stack([states[i] for i in keep[a:b]]).mean(0)
+                for a, b in LAYER_GROUPS
+            ]
+            return torch.stack(groups, dim=1)
         layers = torch.stack([states[i].mean(1) for i in keep], dim=1).float()
         return torch.stack([layers[:, a:b].mean(1) for a, b in LAYER_GROUPS], dim=1)
 
